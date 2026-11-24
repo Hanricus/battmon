@@ -1,7 +1,35 @@
 # battmon
 
-A small floating battery monitor for Windows laptops, with charge limit (cutoff) control on supported Dell machines.
+A small floating battery monitor made for the **Dell Pro 14 (PC14250)**, with charge limit (cutoff) control.
 
+## Tested on
+
+| Item | Value |
+|---|---|
+| Model | Dell Pro 14 PC14250 (SKU 0D63) |
+| CPU | Intel Core Ultra 5 235U |
+| OS | Windows 11 Pro, build 26200 |
+| BIOS | Dell 1.18.0 |
+
+Other Dell models are untested and unsupported.
+
+## Installation (avoid getting blocked)
+
+Windows may block the files after you download them from GitHub. Do this first:
+
+1. **Unblock the files.** Right-click `battmon.pyw` → Properties → tick **Unblock** → OK.
+   Or in PowerShell:
+   ```powershell
+   Get-ChildItem -Path "C:\path\to\battmon" -Recurse | Unblock-File
+   ```
+2. **SmartScreen warning ("Windows protected your PC")?** Click **More info → Run anyway**.
+3. **Antivirus / Defender flags it?** Add the battmon folder to the exclusions list (Windows Security → Virus & threat protection → Manage settings → Exclusions).
+4. **Corporate/managed laptop?** If your IT policy blocks scripts or unsigned apps, ask IT to whitelist the folder first.
+5. **Charge limit not working?** Run it as administrator.
+
+Make sure all of the above is done **before** the first run, otherwise the app can silently fail to start or fail to set the cutoff.
+
+> ⚠️ **Dell Pro 14 only.** battmon was built and tested on a single machine (see "Tested on" below). It may not work, or the charge limit may not apply, on other laptops or other Dell models.
 Made by [Abdul Shakir Hakim](https://www.linkedin.com/in/abdulshakirhakim/).
 
 ## Features
