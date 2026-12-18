@@ -12,7 +12,7 @@ from collections import deque, Counter
 from datetime import datetime
 
 # ================= INFO =================
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 REPO = "Hanricus/battmon"          # change if your repo name is different
 LINKEDIN = "https://www.linkedin.com/in/abdulshakirhakim/"
 GITHUB = "https://github.com/Hanricus"
@@ -65,6 +65,7 @@ STR = {
         "banner": "⬆ Update {tag} available. Click to update",
         "banner_exe": "⬆ Update {tag} available. Click to open the download page",
         "tray_open": "Open battmon", "tray_exit": "Exit",
+        "focus_on": "Focus Mode: ON (freeze Teams/Edge)", "focus_off": "Focus Mode: OFF (resume)",
         "tray_ask": "battmon needs two small packages (pystray and pillow) so the close button keeps it running in the tray instead of quitting.\n\nInstall them now?",
         "tray_fail": "Could not install tray support. Closing the window will quit battmon.\n\nYou can install it yourself later: pip install pystray pillow",
         "close_quit": "Tray support is not installed, so closing will quit battmon. Quit now?",
@@ -132,6 +133,7 @@ STR = {
         "banner": "⬆ Kemas kini {tag} tersedia. Klik untuk kemas kini",
         "banner_exe": "⬆ Kemas kini {tag} tersedia. Klik untuk buka laman muat turun",
         "tray_open": "Buka battmon", "tray_exit": "Keluar",
+        "focus_on": "Focus Mode: HIDUP (bekukan Teams/Edge)", "focus_off": "Focus Mode: MATI (sambung balik)",
         "tray_ask": "battmon perlukan dua pakej kecil (pystray dan pillow) supaya butang tutup sorok app ke tray dan bukan menutupnya.\n\nPasang sekarang?",
         "tray_fail": "Gagal memasang sokongan tray. Menutup tetingkap akan menutup battmon.\n\nAnda boleh pasang sendiri kemudian: pip install pystray pillow",
         "close_quit": "Sokongan tray tidak dipasang, jadi menutup akan menutup battmon. Keluar sekarang?",
@@ -168,13 +170,15 @@ STR = {
         "saved": "Laporan disimpan:\n{p}", "save_fail": "Gagal simpan: {err}",
     },
 }
-cfg = {"lang": "en", "no_tray_install": False}
+cfg = {"lang": "en", "no_tray_install": False, "focus_apps": ["ms-teams", "msedge", "onedrive", "adobecollabsync", "pdfmonitor"]}
 try:
     with open(CFG_FILE, encoding="utf-8") as f:
         _d = json.load(f)
         if _d.get("lang") in STR:
             cfg["lang"] = _d["lang"]
         cfg["no_tray_install"] = bool(_d.get("no_tray_install", False))
+        if isinstance(_d.get("focus_apps"), list):
+            cfg["focus_apps"] = [str(x) for x in _d["focus_apps"]]
 except Exception:
     pass
 
@@ -424,6 +428,103 @@ def to_html(secs):
 
 
 # ================= HELPERS =================
+import atexit
+
+
+class PE32(ctypes.Structure):
+    _fields_ = [("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong),
+                ("th32ProcessID", ctypes.c_ulong), ("th32DefaultHeapID", ctypes.c_void_p),
+                ("th32ModuleID", ctypes.c_ulong), ("cntThreads", ctypes.c_ulong),
+                ("th32ParentProcessID", ctypes.c_ulong), ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", ctypes.c_ulong), ("szExeFile", ctypes.c_wchar * 260)]
+
+
+focus = {"on": False, "pids": [], "freed": 0}
+
+
+def list_procs():
+    k = ctypes.windll.kernel32
+    k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    snap = k.CreateToolhelp32Snapshot(2, 0)
+    out = []
+    pe = PE32()
+    pe.dwSize = ctypes.sizeof(pe)
+    ok = k.Process32FirstW(ctypes.c_void_p(snap), ctypes.byref(pe))
+    while ok:
+        out.append((pe.th32ProcessID, pe.th32ParentProcessID, pe.szExeFile.lower()))
+        ok = k.Process32NextW(ctypes.c_void_p(snap), ctypes.byref(pe))
+    k.CloseHandle(ctypes.c_void_p(snap))
+    return out
+
+
+def free_mb():
+    try:
+        class MS(ctypes.Structure):
+            _fields_ = [("l", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                        ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong),
+                        ("tpf", ctypes.c_ulonglong), ("apf", ctypes.c_ulonglong),
+                        ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong),
+                        ("ex", ctypes.c_ulonglong)]
+        m = MS()
+        m.l = ctypes.sizeof(m)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return int(m.ap / 1048576)
+    except Exception:
+        return 0
+
+
+def focus_targets():
+    names = {n.lower() + ".exe" for n in cfg["focus_apps"]}
+    procs = list_procs()
+    roots = {p for p, pp, n in procs if n in names}
+    me = os.getpid()
+    return [p for p, pp, n in procs
+            if p != me and (p in roots or (n == "msedgewebview2.exe" and pp in roots))]
+
+
+def focus_start():
+    if focus["on"]:
+        return
+    before = free_mb()
+    k = ctypes.windll.kernel32
+    nt = ctypes.windll.ntdll
+    ps = ctypes.windll.psapi
+    done = []
+    for pid in focus_targets():
+        h = k.OpenProcess(0x800 | 0x100 | 0x400, False, pid)
+        if not h:
+            continue
+        try:
+            if nt.NtSuspendProcess(h) == 0:
+                done.append(pid)
+                ps.EmptyWorkingSet(h)
+        finally:
+            k.CloseHandle(h)
+    focus["pids"] = done
+    focus["on"] = True
+    time.sleep(1)
+    focus["freed"] = max(0, free_mb() - before)
+
+
+def focus_stop():
+    if not focus["on"]:
+        return
+    k = ctypes.windll.kernel32
+    nt = ctypes.windll.ntdll
+    for pid in focus["pids"]:
+        h = k.OpenProcess(0x800, False, pid)
+        if h:
+            try:
+                nt.NtResumeProcess(h)
+            finally:
+                k.CloseHandle(h)
+    focus["pids"] = []
+    focus["on"] = False
+
+
+atexit.register(focus_stop)
+
+
 def msgbox(text, flags=0x40):
     return ctypes.windll.user32.MessageBoxW(0, text, "battmon by Shakir", flags | 0x40000)
 
@@ -1071,6 +1172,9 @@ link("GitHub", url=GITHUB).pack(side="left")
 dot()
 check_lbl = link(T("check"), cmd=open_report)
 check_lbl.pack(side="left")
+dot()
+focus_lbl = link("Focus", cmd=lambda: (toggle_focus(), focus_lbl.config(text="Focus ON" if focus["on"] else "Focus")))
+focus_lbl.pack(side="left")
 tk.Label(foot, text=f"v{VERSION}", fg=DIM, bg=BG, font=("Segoe UI", 8)).pack(side="right")
 upd_lbl = tk.Label(body, text="", fg="#000000", bg=GREEN, font=("Segoe UI", 9, "bold"), cursor="hand2", padx=8, pady=4, wraplength=W - 16)
 upd_lbl.bind("<Button-1>", do_update)
@@ -1216,6 +1320,8 @@ def tray_cmd(c):
 
 def build_menu():
     return pystray.Menu(pystray.MenuItem(T("tray_open"), tray_cmd("show"), default=True),
+                        pystray.MenuItem(lambda item: T("focus_off") if focus["on"] else T("focus_on"),
+                                         tray_cmd("focus")),
                         pystray.MenuItem(T("tray_exit"), tray_cmd("exit")))
 
 
@@ -1245,7 +1351,19 @@ def hide_tray(e=None):
         root.destroy()
 
 
+def toggle_focus():
+    if focus["on"]:
+        focus_stop()
+    else:
+        focus_start()
+        try:
+            msgbox("Focus Mode ON. Frozen: %d process, free RAM +%d MB" % (len(focus["pids"]), focus["freed"]))
+        except Exception:
+            pass
+
+
 def quit_app():
+    focus_stop()
     try:
         if tray["icon"]:
             tray["icon"].stop()
@@ -1261,6 +1379,12 @@ def poll_cmd():
         root.deiconify()
         root.attributes("-topmost", True)
         clamp()
+    elif c == "focus":
+        toggle_focus()
+        try:
+            tray["icon"].update_menu()
+        except Exception:
+            pass
     elif c == "exit":
         quit_app()
         return
