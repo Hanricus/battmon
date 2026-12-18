@@ -43,6 +43,7 @@ Made by [Abdul Shakir Hakim](https://www.linkedin.com/in/abdulshakirhakim/).
 - The close button hides battmon to the system tray instead of quitting. If the tray packages are missing, battmon offers to install them
 - English and Malay (click EN/MY in the header, your choice is remembered)
 - Compact mode, and an hourly update check against GitHub Releases
+    Focus Mode: suspends heavy background apps (Teams, Edge, OneDrive) and trims their RAM while you work, then resumes them. Toggle from the footer link or the tray menu
 
 ## Download
 
